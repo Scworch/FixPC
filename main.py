@@ -1,6 +1,7 @@
 import ctypes
 import logging
 import os
+import subprocess
 import sys
 
 os.environ["QT_LOGGING_RULES"] = "qt.gui.imageio=false"
@@ -86,7 +87,48 @@ def format_bytes(size):
 
 
 def is_running_as_admin():
-    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    return os.name == "nt" and bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def build_elevation_parameters(script_path, arguments):
+    return subprocess.list2cmdline([os.path.abspath(script_path), *arguments])
+
+
+def relaunch_as_admin():
+    parameters = build_elevation_parameters(__file__, sys.argv[1:])
+    shell_execute = ctypes.windll.shell32.ShellExecuteW
+    shell_execute.argtypes = (
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_int,
+    )
+    shell_execute.restype = ctypes.c_void_p
+    result = shell_execute(
+        None,
+        "runas",
+        sys.executable,
+        parameters,
+        APP_DIR,
+        1,
+    )
+
+    if result and result > 32:
+        return True
+
+    if result == 1223:
+        logging.info("Administrator elevation was cancelled by the user.")
+        return False
+
+    message = (
+        "FixPC could not restart with administrator rights. "
+        f"Windows error: {result or 'unknown'}."
+    )
+    ctypes.windll.user32.MessageBoxW(None, message, "FixPC", 0x10)
+    logging.error(message)
+    return False
 
 
 class Worker(QThread):
@@ -581,6 +623,10 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    if not is_running_as_admin():
+        relaunch_as_admin()
+        return
+
     app = QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 10))
     window = MainWindow()
