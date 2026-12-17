@@ -34,6 +34,7 @@ from actions import clear_temp, fix_internet, kill_hung_processes, restart_sound
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 ICON_DIR = os.path.join(APP_DIR, "icons")
+APP_ICON_PATH = os.path.join(ICON_DIR, "fixpc.ico")
 
 MAIN_BACKGROUND = "#202124"
 SURFACE_COLOR = "#292B2F"
@@ -629,7 +630,9 @@ def main():
 
     app = QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 10))
+    app.setWindowIcon(QIcon(APP_ICON_PATH))
     window = MainWindow()
+    window.setWindowIcon(QIcon(APP_ICON_PATH))
     window.show()
     sys.exit(app.exec())
 

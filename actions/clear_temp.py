@@ -3,7 +3,7 @@ import subprocess
 
 
 def _user_path(*parts):
-    profile = os.environ.get("USERPROFILE")
+    profile = os.environ.get("USERPROFILE") or os.path.expanduser("~")
     return os.path.join(profile, *parts) if profile else None
 
 

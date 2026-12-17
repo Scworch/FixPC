@@ -57,13 +57,14 @@ class ClearTempTests(unittest.TestCase):
 
     def test_runs_component_store_dism_commands_in_order(self):
         log = LogCollector()
+        profile = os.path.join(tempfile.gettempdir(), "FixPC test user")
 
         def fake_run(command, **kwargs):
             return clear_temp.subprocess.CompletedProcess(
                 command, 0, stdout="", stderr=""
             )
 
-        with patch.dict(os.environ, {"USERPROFILE": r"C:\Users\scworch"}), patch(
+        with patch.dict(os.environ, {"USERPROFILE": profile}), patch(
             "actions.clear_temp.clear_directory_contents"
         ) as clean_directory, patch(
             "actions.clear_temp.subprocess.run", side_effect=fake_run
@@ -80,12 +81,12 @@ class ClearTempTests(unittest.TestCase):
         self.assertEqual(summary["command_failures"], 0)
         cleaned_paths = [call.args[0] for call in clean_directory.call_args_list]
         for expected_path in (
-            r"C:\Users\scworch\AppData\Local\Temp",
-            r"C:\Users\scworch\AppData\Local\NVIDIA\GLCache",
-            r"C:\Users\scworch\AppData\Local\NVIDIA\DXCache",
-            r"C:\Users\scworch\AppData\Local\D3DSCache",
+            os.path.join(profile, "AppData", "Local", "Temp"),
+            os.path.join(profile, "AppData", "Local", "NVIDIA", "GLCache"),
+            os.path.join(profile, "AppData", "Local", "NVIDIA", "DXCache"),
+            os.path.join(profile, "AppData", "Local", "D3DSCache"),
             r"C:\ProgramData\Package Cache",
-            r"C:\Users\scworch\.cache",
+            os.path.join(profile, ".cache"),
         ):
             self.assertIn(expected_path, cleaned_paths)
 
