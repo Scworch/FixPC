@@ -24,10 +24,14 @@ class ClearTempTests(unittest.TestCase):
             with open(os.path.join(nested, "nested.txt"), "w") as file:
                 file.write("temporary")
 
-            clear_temp.clear_directory_contents(root, LogCollector())
+            summary = clear_temp.clear_directory_contents(root, LogCollector())
 
             self.assertTrue(os.path.isdir(root))
             self.assertEqual(os.listdir(root), [])
+            self.assertEqual(summary["files"], 2)
+            self.assertEqual(summary["folders"], 1)
+            self.assertEqual(summary["bytes"], 18)
+            self.assertEqual(summary["skipped"], 0)
 
     def test_skips_failed_entry_and_continues(self):
         with tempfile.TemporaryDirectory() as root:
@@ -36,19 +40,20 @@ class ClearTempTests(unittest.TestCase):
             os.mkdir(blocked)
             os.mkdir(removable)
             log = LogCollector()
-            real_rmtree = clear_temp.shutil.rmtree
+            real_rmdir = os.rmdir
 
-            def rmtree(path):
+            def rmdir(path):
                 if path == blocked:
                     raise PermissionError("access denied")
-                real_rmtree(path)
+                real_rmdir(path)
 
-            with patch("actions.clear_temp.shutil.rmtree", side_effect=rmtree):
-                clear_temp.clear_directory_contents(root, log)
+            with patch("actions.clear_temp.os.rmdir", side_effect=rmdir):
+                summary = clear_temp.clear_directory_contents(root, log)
 
             self.assertTrue(os.path.isdir(blocked))
             self.assertFalse(os.path.exists(removable))
             self.assertTrue(any("Пропуск" in message for message in log.messages))
+            self.assertEqual(summary["skipped"], 1)
 
     def test_runs_component_store_dism_commands_in_order(self):
         log = LogCollector()
@@ -63,7 +68,7 @@ class ClearTempTests(unittest.TestCase):
         ) as clean_directory, patch(
             "actions.clear_temp.subprocess.run", side_effect=fake_run
         ) as run:
-            clear_temp.action(log)
+            summary = clear_temp.action(log)
 
         self.assertEqual(
             [call.args[0] for call in run.call_args_list],
@@ -72,6 +77,7 @@ class ClearTempTests(unittest.TestCase):
                 ["DISM", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
             ],
         )
+        self.assertEqual(summary["command_failures"], 0)
         cleaned_paths = [call.args[0] for call in clean_directory.call_args_list]
         for expected_path in (
             r"C:\Users\scworch\AppData\Local\Temp",
@@ -82,6 +88,12 @@ class ClearTempTests(unittest.TestCase):
             r"C:\Users\scworch\.cache",
         ):
             self.assertIn(expected_path, cleaned_paths)
+
+    def test_format_bytes_uses_readable_units(self):
+        from main import format_bytes
+
+        self.assertEqual(format_bytes(512), "512 Б")
+        self.assertEqual(format_bytes(1536), "1.5 КБ")
 
 
 if __name__ == "__main__":

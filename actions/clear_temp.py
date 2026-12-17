@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 
 
@@ -8,30 +7,100 @@ def _user_path(*parts):
     return os.path.join(profile, *parts) if profile else None
 
 
-def clear_directory_contents(path, log_signal):
+def _new_summary():
+    return {
+        "bytes": 0,
+        "files": 0,
+        "folders": 0,
+        "skipped": 0,
+        "command_failures": 0,
+    }
+
+
+def _report_progress(summary, progress_callback):
+    if progress_callback:
+        progress_callback(summary.copy())
+
+
+def _skip(path, error, log_signal, summary, progress_callback):
+    summary["skipped"] += 1
+    log_signal.emit(f"  Пропуск {path}: {error}\n")
+    _report_progress(summary, progress_callback)
+
+
+def _delete_entry(path, log_signal, summary, progress_callback):
+    is_junction = getattr(os.path, "isjunction", lambda value: False)
+    if is_junction(path):
+        try:
+            os.rmdir(path)
+        except OSError as error:
+            _skip(path, error, log_signal, summary, progress_callback)
+            return
+        summary["folders"] += 1
+    elif os.path.islink(path):
+        try:
+            os.remove(path)
+        except OSError as error:
+            _skip(path, error, log_signal, summary, progress_callback)
+            return
+        summary["files"] += 1
+    elif os.path.isdir(path):
+        try:
+            with os.scandir(path) as entries:
+                children = [entry.path for entry in entries]
+        except OSError as error:
+            _skip(path, error, log_signal, summary, progress_callback)
+            return
+
+        for child in children:
+            _delete_entry(child, log_signal, summary, progress_callback)
+
+        try:
+            os.rmdir(path)
+        except OSError as error:
+            _skip(path, error, log_signal, summary, progress_callback)
+            return
+        summary["folders"] += 1
+    else:
+        try:
+            size = os.path.getsize(path)
+            os.remove(path)
+        except OSError as error:
+            _skip(path, error, log_signal, summary, progress_callback)
+            return
+        summary["files"] += 1
+        summary["bytes"] += size
+
+    log_signal.emit(f"  Удалено: {path}\n")
+    if (summary["files"] + summary["folders"]) % 20 == 0:
+        _report_progress(summary, progress_callback)
+
+
+def clear_directory_contents(path, log_signal, summary=None, progress_callback=None):
+    if summary is None:
+        summary = _new_summary()
+
     is_junction = getattr(os.path, "isjunction", lambda value: False)
     if os.path.islink(path) or is_junction(path):
-        log_signal.emit(f"Пропуск символической ссылки: {path}\n")
-        return
+        _skip(path, "символическая ссылка", log_signal, summary, progress_callback)
+        return summary
     if not os.path.isdir(path):
         log_signal.emit(f"Путь не найден или недоступен: {path}\n")
-        return
+        return summary
 
     log_signal.emit(f"Очистка содержимого: {path}\n")
     try:
         with os.scandir(path) as entries:
-            for entry in entries:
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        shutil.rmtree(entry.path)
-                        log_signal.emit(f"  Удалена папка: {entry.path}\n")
-                    else:
-                        os.remove(entry.path)
-                        log_signal.emit(f"  Удалён файл: {entry.path}\n")
-                except OSError as error:
-                    log_signal.emit(f"  Пропуск {entry.path}: {error}\n")
+            children = [entry.path for entry in entries]
     except OSError as error:
-        log_signal.emit(f"  Пропуск папки {path}: {error}\n")
+        _skip(path, error, log_signal, summary, progress_callback)
+        return summary
+
+    for child in children:
+        _delete_entry(child, log_signal, summary, progress_callback)
+
+    _report_progress(summary, progress_callback)
+    return summary
 
 
 def _run_command(command, log_signal):
@@ -48,8 +117,10 @@ def _run_command(command, log_signal):
         if output:
             log_signal.emit(output)
         log_signal.emit(f"Команда завершилась с ошибкой (код {error.returncode}).\n")
+        return False
     except OSError as error:
         log_signal.emit(f"Не удалось запустить команду: {error}\n")
+        return False
     else:
         output = result.stdout or ""
         if result.stderr:
@@ -57,9 +128,11 @@ def _run_command(command, log_signal):
         if output:
             log_signal.emit(output)
         log_signal.emit("Команда выполнена успешно.\n")
+        return True
 
 
-def action(log_signal, clear_recycle_bin=False):
+def action(log_signal, clear_recycle_bin=False, progress_callback=None):
+    summary = _new_summary()
     paths = [
         os.environ.get("TEMP"),
         r"C:\Windows\Temp",
@@ -89,14 +162,21 @@ def action(log_signal, clear_recycle_bin=False):
 
     for path in paths:
         if path:
-            clear_directory_contents(path, log_signal)
+            clear_directory_contents(path, log_signal, summary, progress_callback)
 
     for command in (
         ["DISM", "/Online", "/Cleanup-Image", "/AnalyzeComponentStore"],
         ["DISM", "/Online", "/Cleanup-Image", "/StartComponentCleanup"],
     ):
-        _run_command(command, log_signal)
+        if not _run_command(command, log_signal):
+            summary["command_failures"] += 1
 
     if clear_recycle_bin:
         log_signal.emit("Очищаем корзину...\n")
-        _run_command(["PowerShell", "-Command", "Clear-RecycleBin -Force"], log_signal)
+        if not _run_command(
+            ["PowerShell", "-Command", "Clear-RecycleBin -Force"], log_signal
+        ):
+            summary["command_failures"] += 1
+
+    _report_progress(summary, progress_callback)
+    return summary
